@@ -6,6 +6,7 @@
 
 #define CheatManager_IsROMCheat(CHEAT) (((CHEAT)->address & 0xFFFFFF) < rom_length * 2)
 #define CheatManager_IsRAMCheat(CHEAT) (((CHEAT)->address & 0xFFFFFF) >= 0xE00000)
+#define CheatManager_IsByteSizedCheat(CHEAT) ((CHEAT)->value < 0x100)
 
 static char CheatManager_DecodeGameGenieCharacter(const char character)
 {
@@ -218,8 +219,29 @@ void CheatManager_ApplyRAMPatches(CheatManager* const manager, ClownMDEmu* const
 	unsigned int i;
 
 	for (i = 0; i < manager->total_cheats; ++i)
+	{
 		if (manager->cheats[i].enabled && CheatManager_IsRAMCheat(&manager->cheats[i].code))
-			clownmdemu->state.m68k.ram[(manager->cheats[i].code.address / 2) % CC_COUNT_OF(clownmdemu->state.m68k.ram)] = manager->cheats[i].code.value;
+		{
+			const unsigned long code_address = manager->cheats[i].code.address;
+			const unsigned int code_value = manager->cheats[i].code.value;
+
+			cc_u16l* const word_pointer = &clownmdemu->state.m68k.ram[(code_address / 2) % CC_COUNT_OF(clownmdemu->state.m68k.ram)];
+
+			if (CheatManager_IsByteSizedCheat(&manager->cheats[i].code))
+			{
+				const cc_bool odd = code_address % 2;
+
+				if (odd)
+					 *word_pointer = (*word_pointer & 0xFF00) | (code_value << 0);
+				else
+					 *word_pointer = (*word_pointer & 0x00FF) | (code_value << 8);
+			}
+			else
+			{
+				*word_pointer = code_value;
+			}
+		}
+	}
 }
 
 cc_bool CheatManager_DecodeCheat(CheatManager_DecodedCheat *const decoded_cheat, const char *const code)
@@ -249,7 +271,8 @@ cc_bool CheatManager_AddDecodedCheat(CheatManager* const manager, cc_u16l* const
 		return cc_false;
 	}
 
-	if (decoded_cheat->address % 2 != 0)
+	/* Odd addresses are only permitted in single-byte RAM cheats. */
+	if (decoded_cheat->address % 2 != 0 && !(CheatManager_IsRAMCheat(decoded_cheat) && CheatManager_IsByteSizedCheat(decoded_cheat)))
 	{
 		/*libretro_callbacks.log(RETRO_LOG_ERROR, "Cheat code %u (%s) decodes to an odd address (0x%06lX), which is invalid!\n", index, code, decoded_cheat.address);*/
 		return cc_false;
